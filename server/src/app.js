@@ -1,17 +1,105 @@
 import express from 'express';
+import session from 'express-session';
+import MongoStore from 'connect-mongo';
+import mongoose from 'mongoose';
 import { getDatabaseStatus } from './config/db.js';
+import { csrfProtection } from './middleware/csrf.js';
+import { createAuthRouter } from './routes/auth.js';
 
-const app = express();
+export const SESSION_COOKIE_NAME = 'trustvault.sid';
 
-app.use(express.json());
+export function getSessionCookieOptions(isProduction) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isProduction,
+    path: '/',
+    maxAge: 1000 * 60 * 60 * 24 * 7,
+  };
+}
 
-app.get('/api/health', (_req, res) => {
-  const database = getDatabaseStatus();
-  res.status(200).json({
-    status: 'ok',
-    database,
+function buildSessionStore({ sessionStore, mongoClient, mongoUrl, isProduction }) {
+  if (sessionStore) {
+    return sessionStore;
+  }
+  if (mongoClient) {
+    return MongoStore.create({ client: mongoClient });
+  }
+  if (mongoUrl) {
+    return MongoStore.create({ mongoUrl });
+  }
+  if (mongoose.connection.readyState === 1) {
+    return MongoStore.create({ client: mongoose.connection.getClient() });
+  }
+  if (isProduction) {
+    throw new Error('A MongoDB session store is required in production.');
+  }
+  console.warn('MongoDB is not connected; falling back to in-memory session store in development.');
+  return undefined;
+}
+
+export function createApp(options = {}) {
+  const isProduction = (options.nodeEnv ?? process.env.NODE_ENV) === 'production';
+  const sessionSecret =
+    options.sessionSecret ?? process.env.SESSION_SECRET ?? (isProduction ? '' : 'dev-insecure-secret');
+
+  if (!sessionSecret) {
+    throw new Error('SESSION_SECRET is required.');
+  }
+
+  const app = express();
+
+  if (isProduction) {
+    app.set('trust proxy', 1);
+  }
+
+  app.use(express.json());
+
+  const cookieOptions = getSessionCookieOptions(isProduction);
+  const store = buildSessionStore({
+    sessionStore: options.sessionStore,
+    mongoClient: options.mongoClient,
+    mongoUrl: options.mongoUrl,
+    isProduction,
   });
-});
 
-export { app };
-export default app;
+  app.use(
+    session({
+      name: SESSION_COOKIE_NAME,
+      secret: sessionSecret,
+      resave: false,
+      saveUninitialized: false,
+      store,
+      cookie: cookieOptions,
+    })
+  );
+
+  app.get('/api/health', (_req, res) => {
+    const database = getDatabaseStatus();
+    res.status(200).json({
+      status: 'ok',
+      database,
+    });
+  });
+
+  app.use('/api', csrfProtection);
+  app.use(
+    '/api/auth',
+    createAuthRouter({
+      sessionCookieName: SESSION_COOKIE_NAME,
+      cookieOptions,
+      bcryptRounds: options.bcryptRounds ?? 12,
+      loginRateLimitOptions: options.loginRateLimitOptions,
+      recordAudit: options.recordAudit,
+    })
+  );
+
+  app.use((err, _req, res, _next) => {
+    console.error('Unhandled server error:', err);
+    res.status(500).json({ error: 'Internal server error.' });
+  });
+
+  return app;
+}
+
+export default createApp;
