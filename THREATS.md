@@ -1,4 +1,4 @@
-# THREATS
+# Safecloud — THREATS
 
 Each row covers one way someone might try to reach a document that is not theirs, what stops it, and which test proves it.
 Tests are in `server/tests/`. Run them with `npm test` inside `server`.

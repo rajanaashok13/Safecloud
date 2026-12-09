@@ -1,4 +1,4 @@
-# TrustVault
+# Safecloud
 
 A secure document-sharing app. People upload confidential files, share them with specific users as **view** or **download**, and revoke access at any time. Every check happens on the server, and every security-relevant action is written to a tamper-evident audit log.
 

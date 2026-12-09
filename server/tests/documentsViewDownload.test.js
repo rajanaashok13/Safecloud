@@ -18,7 +18,7 @@ import {
 } from './helpers/testDb.js';
 
 const PDF_BYTES = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
-const TXT_BYTES = Buffer.from('Confidential TrustVault Text Content\n', 'utf8');
+const TXT_BYTES = Buffer.from('Confidential Safecloud Text Content\n', 'utf8');
 
 const pendingRequests = new Set();
 
@@ -327,10 +327,10 @@ describe('Documents View and Download API', () => {
     const doc = await uploadSampleFile(alice.agent, alice.csrfToken, TXT_BYTES, 'secret.txt');
 
     const viewFail = await alice.agent.get(`/api/documents/${doc.id}/view`).expect(500);
-    assert.equal(viewFail.text.includes('Confidential TrustVault Text Content'), false);
+    assert.equal(viewFail.text.includes('Confidential Safecloud Text Content'), false);
 
     const downloadFail = await alice.agent.get(`/api/documents/${doc.id}/download`).expect(500);
-    assert.equal(downloadFail.text.includes('Confidential TrustVault Text Content'), false);
+    assert.equal(downloadFail.text.includes('Confidential Safecloud Text Content'), false);
 
     assert.equal(
       await AuditLog.countDocuments({ action: { $in: ['view', 'download'] } }),

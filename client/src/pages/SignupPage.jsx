@@ -15,7 +15,17 @@ export default function SignupPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  if (!loading && user) {
+  if (loading) {
+    return (
+      <main className="auth-shell">
+        <section className="card auth-card" role="status">
+          <p className="state-text">Loading Safecloud…</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (user) {
     return <Navigate to="/" replace />;
   }
 
@@ -65,10 +75,19 @@ export default function SignupPage() {
   }
 
   return (
-    <main className="container">
-      <section className="card">
-        <h1>Create a TrustVault account</h1>
-        <p className="muted">Sign up to get started.</p>
+    <main className="auth-shell">
+      <section className="card auth-card">
+        <div className="auth-brand">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" />
+            </svg>
+          </span>
+          <span className="auth-brand-name">Safecloud</span>
+        </div>
+
+        <h1>Create a Safecloud account</h1>
+        <p className="muted">Set up your account, then log in to upload and share files.</p>
 
         {error && (
           <div className="alert" role="alert">
@@ -123,7 +142,7 @@ export default function SignupPage() {
             />
           </label>
 
-          <button type="submit" className="btn" disabled={submitting}>
+          <button type="submit" className="btn btn-primary" disabled={submitting}>
             {submitting ? 'Creating account…' : 'Sign up'}
           </button>
         </form>

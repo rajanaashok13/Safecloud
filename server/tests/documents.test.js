@@ -19,7 +19,7 @@ const VALID_PNG = Buffer.from([
   0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
 ]);
 const VALID_JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
-const VALID_TXT = Buffer.from('Hello TrustVault!\nLine 2.\n', 'utf8');
+const VALID_TXT = Buffer.from('Hello Safecloud!\nLine 2.\n', 'utf8');
 const HTML_IN_TXT = Buffer.from('<h1>Hello</h1><script>alert(1)</script>', 'utf8');
 
 function createTestApp(overrides = {}) {

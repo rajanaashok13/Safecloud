@@ -6,8 +6,10 @@ export default function ProtectedRoute({ children }) {
 
   if (loading) {
     return (
-      <main className="container">
-        <p className="muted">Checking session…</p>
+      <main className="auth-shell">
+        <section className="card auth-card" role="status">
+          <p className="state-text">Checking your session…</p>
+        </section>
       </main>
     );
   }

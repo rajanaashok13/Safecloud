@@ -1,9 +1,22 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import Navbar from '../components/Navbar.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { fetchAuditLogs, verifyAuditChain } from '../api/audit.js';
 
 const PAGE_LIMIT = 20;
+
+const ACTION_BADGE_CLASS = {
+  upload: 'action-upload',
+  share: 'action-share',
+  view: 'action-view',
+  download: 'action-download',
+  revoke: 'action-revoke',
+  delete: 'action-delete',
+  signup: 'action-auth',
+  login: 'action-auth',
+  logout: 'action-auth',
+  admin_grant: 'action-admin',
+};
 
 function formatMetadata(metadata) {
   if (!metadata || typeof metadata !== 'object') {
@@ -34,8 +47,7 @@ function formatMetadata(metadata) {
 }
 
 export default function AuditPage() {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
+  const { user } = useAuth();
 
   const [entries, setEntries] = useState([]);
   const [page, setPage] = useState(1);
@@ -47,7 +59,6 @@ export default function AuditPage() {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [loggingOut, setLoggingOut] = useState(false);
 
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState(null);
@@ -55,52 +66,30 @@ export default function AuditPage() {
 
   const isAdmin = user?.role === 'admin';
 
-  useEffect(() => {
-    let active = true;
-
-    async function loadPage() {
-      setLoading(true);
-      setError('');
-      try {
-        const data = await fetchAuditLogs({ page, limit: PAGE_LIMIT });
-        if (active) {
-          setEntries(data.entries || []);
-          setPagination(
-            data.pagination || {
-              page,
-              limit: PAGE_LIMIT,
-              total: 0,
-              totalPages: 1,
-            }
-          );
-        }
-      } catch (err) {
-        if (active) {
-          setError(err.message || 'Failed to load audit trail.');
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    }
-
-    loadPage();
-    return () => {
-      active = false;
-    };
-  }, [page]);
-
-  async function handleLogout() {
-    setLoggingOut(true);
+  const loadPage = useCallback(async (targetPage) => {
+    setLoading(true);
+    setError('');
     try {
-      await logout();
-      navigate('/login', { replace: true });
+      const data = await fetchAuditLogs({ page: targetPage, limit: PAGE_LIMIT });
+      setEntries(data.entries || []);
+      setPagination(
+        data.pagination || {
+          page: targetPage,
+          limit: PAGE_LIMIT,
+          total: 0,
+          totalPages: 1,
+        }
+      );
     } catch (err) {
-      setError(err.message || 'Unable to log out.');
-      setLoggingOut(false);
+      setError(err.message || 'Failed to load audit trail.');
+    } finally {
+      setLoading(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    loadPage(page);
+  }, [page, loadPage]);
 
   async function handleVerifyChain() {
     setVerifying(true);
@@ -117,140 +106,172 @@ export default function AuditPage() {
   }
 
   return (
-    <main className="container container-wide">
-      <section className="card">
-        <div className="header-row">
-          <div>
-            <h1>Audit Trail</h1>
-            <p className="muted">
-              {isAdmin
-                ? 'Viewing system-wide audit entries (excluding other users’ logins).'
-                : 'Viewing audit entries for documents you own.'}
-            </p>
-          </div>
-          <div className="doc-actions">
-            <Link to="/" className="btn btn-secondary nav-link">
-              Documents
-            </Link>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleLogout}
-              disabled={loggingOut}
-            >
-              {loggingOut ? 'Logging out…' : 'Log out'}
-            </button>
-          </div>
-        </div>
+    <div className="page-shell">
+      <Navbar onError={setError} />
 
-        {isAdmin && (
-          <div className="verify-bar">
-            <button
-              type="button"
-              className="btn"
-              onClick={handleVerifyChain}
-              disabled={verifying}
-            >
-              {verifying ? 'Verifying chain…' : 'Verify chain'}
-            </button>
+      <main className="page-main">
+        <section className="card">
+          <div className="section-head">
+            <div>
+              <h1>Audit Trail</h1>
+              <p className="muted">
+                {isAdmin
+                  ? 'Viewing all system and document events (other users’ logins are excluded).'
+                  : 'Viewing append-only activity for documents you own, including deleted files.'}
+              </p>
+            </div>
+          </div>
 
-            {verifyError && (
-              <div className="alert verify-status" role="alert">
-                {verifyError}
+          {isAdmin && (
+            <div className="verify-bar">
+              <div className="verify-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleVerifyChain}
+                  disabled={verifying}
+                >
+                  {verifying ? 'Verifying chain…' : 'Verify chain'}
+                </button>
+                <span className="muted verify-hint">
+                  Record the verified head hash outside the database to detect full-database rewrites.
+                </span>
               </div>
-            )}
 
-            {verifyResult && (
-              <div
-                className={verifyResult.ok ? 'notice verify-status' : 'alert verify-status'}
-                role="status"
-              >
-                <div>
-                  <strong>
-                    {verifyResult.ok
-                      ? 'Audit chain verified.'
-                      : `Audit chain broken at seq #${verifyResult.firstBrokenSeq ?? '?'}: ${verifyResult.error}`}
-                  </strong>
+              {verifyError && (
+                <div className="alert verify-status" role="alert">
+                  {verifyError}
                 </div>
-                <div className="verify-details">
-                  <span>Entries: {verifyResult.count}</span>
-                  <span>Head seq: {verifyResult.headSeq ?? '—'}</span>
-                  <span className="hash-mono">
-                    Head hash: {verifyResult.headHash ?? '—'}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
+              )}
 
-      <section className="card section-card">
-        {loading ? (
-          <p className="muted" role="status">
-            Loading audit trail…
-          </p>
-        ) : error ? (
-          <div className="alert" role="alert">
-            {error}
-          </div>
-        ) : entries.length === 0 ? (
-          <p className="muted">No audit entries found.</p>
-        ) : (
-          <>
-            <ul className="doc-list">
-              {entries.map((entry) => (
-                <li key={entry.id} className="doc-item">
-                  <div className="doc-row">
+              {verifyResult && (
+                <div
+                  className={verifyResult.ok ? 'notice verify-status' : 'alert verify-status'}
+                  role="status"
+                >
+                  <div className="verify-result-header">
+                    <span className={`badge ${verifyResult.ok ? 'badge-download' : 'badge-danger-pill'}`}>
+                      {verifyResult.ok ? 'Verified' : 'Broken'}
+                    </span>
                     <strong>
-                      #{entry.seq} · {entry.action}
+                      {verifyResult.ok
+                        ? 'Hash chain intact.'
+                        : `Broken at seq #${verifyResult.firstBrokenSeq ?? '?'}: ${verifyResult.error}`}
                     </strong>
-                    <span className="doc-meta">
-                      {new Date(entry.timestamp).toLocaleString()}
+                  </div>
+                  <div className="verify-details">
+                    <span>Entries: {verifyResult.count}</span>
+                    <span>Head seq: {verifyResult.headSeq ?? '—'}</span>
+                    <span className="hash-mono">
+                      Head hash: {verifyResult.headHash ?? '—'}
                     </span>
                   </div>
-                  <div className="doc-meta">
-                    Actor:{' '}
-                    {entry.actor
-                      ? `${entry.actor.name} (${entry.actor.email})`
-                      : 'System'}
-                  </div>
-                  <div className="doc-meta">
-                    Document: {entry.document ? entry.document.name : '—'}
-                  </div>
-                  <div className="doc-meta">
-                    Details: {formatMetadata(entry.metadata)}
-                  </div>
-                </li>
-              ))}
-            </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
 
-            <div className="pagination-row">
+        <section className="card section-card">
+          {loading ? (
+            <p className="state-text" role="status">
+              Loading audit trail…
+            </p>
+          ) : error ? (
+            <div className="alert state-alert" role="alert">
+              <span>{error}</span>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page <= 1 || loading}
+                onClick={() => loadPage(page)}
               >
-                Previous
-              </button>
-              <span className="muted pagination-label">
-                Page {pagination.page} of {pagination.totalPages} ({pagination.total} total)
-              </span>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() =>
-                  setPage((p) => Math.min(pagination.totalPages, p + 1))
-                }
-                disabled={page >= pagination.totalPages || loading}
-              >
-                Next
+                Retry
               </button>
             </div>
-          </>
-        )}
-      </section>
-    </main>
+          ) : entries.length === 0 ? (
+            <div className="empty-state">
+              <p className="empty-title">No audit entries yet</p>
+              <p className="muted">
+                {isAdmin
+                  ? 'Account and document events will appear here as users interact with Safecloud.'
+                  : 'Upload, share, view, or download one of your documents on the Documents page to see recorded events here.'}
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="table-wrap">
+                <table className="audit-table">
+                  <thead>
+                    <tr>
+                      <th>Seq</th>
+                      <th>Action</th>
+                      <th>Actor</th>
+                      <th>Document</th>
+                      <th>Details</th>
+                      <th>Time</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {entries.map((entry) => {
+                      const badgeClass =
+                        ACTION_BADGE_CLASS[entry.action] || 'action-auth';
+                      return (
+                        <tr key={entry.id}>
+                          <td className="mono-cell">#{entry.seq}</td>
+                          <td>
+                            <span className={`action-badge ${badgeClass}`}>
+                              {entry.action}
+                            </span>
+                          </td>
+                          <td>
+                            {entry.actor ? (
+                              <div className="actor-cell">
+                                <span>{entry.actor.name}</span>
+                                <span className="cell-sub">{entry.actor.email}</span>
+                              </div>
+                            ) : (
+                              'System'
+                            )}
+                          </td>
+                          <td>{entry.document ? entry.document.name : '—'}</td>
+                          <td className="details-cell">{formatMetadata(entry.metadata)}</td>
+                          <td className="time-cell">
+                            {new Date(entry.timestamp).toLocaleString()}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="pagination-row">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={page <= 1 || loading}
+                >
+                  Previous
+                </button>
+                <span className="muted pagination-label">
+                  Page {pagination.page} of {pagination.totalPages} ({pagination.total} total)
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() =>
+                    setPage((p) => Math.min(pagination.totalPages, p + 1))
+                  }
+                  disabled={page >= pagination.totalPages || loading}
+                >
+                  Next
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+      </main>
+    </div>
   );
 }

@@ -21,7 +21,11 @@ export function clearCsrfToken() {
   csrfToken = null;
 }
 
-export async function apiRequest(path, { method = 'GET', body } = {}) {
+export async function apiRequest(
+  path,
+  { method = 'GET', body } = {},
+  retriedCsrf = false
+) {
   const isMutation = method !== 'GET' && method !== 'HEAD';
   if (isMutation && !csrfToken) {
     await initCsrf();
@@ -44,6 +48,17 @@ export async function apiRequest(path, { method = 'GET', body } = {}) {
   });
 
   const data = await response.json().catch(() => ({}));
+
+  if (
+    isMutation &&
+    !retriedCsrf &&
+    response.status === 403 &&
+    typeof data.error === 'string' &&
+    data.error.toLowerCase().includes('csrf')
+  ) {
+    await initCsrf();
+    return apiRequest(path, { method, body }, true);
+  }
 
   if (!response.ok) {
     const error = new Error(data.error || 'Request failed.');

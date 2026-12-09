@@ -1,8 +1,8 @@
 {
-  "name": "trustvault",
+  "name": "safecloud",
   "version": "1.0.0",
   "private": true,
-  "description": "TrustVault MERN workspace",
+  "description": "Safecloud MERN workspace",
   "scripts": {
     "install": "npm --prefix server install && npm --prefix client install",
     "build": "npm --prefix client run build",

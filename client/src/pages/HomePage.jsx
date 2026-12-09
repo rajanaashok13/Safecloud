@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext.jsx';
+import Navbar from '../components/Navbar.jsx';
 import {
   deleteDocument,
   fetchDocumentContent,
@@ -28,15 +27,22 @@ function sanitizeDownloadFilename(rawName) {
   return cleaned;
 }
 
+function PermissionBadge({ level }) {
+  const normalized = level === 'download' ? 'download' : 'view';
+  return (
+    <span className={`badge badge-${normalized}`}>
+      {normalized === 'download' ? 'Download' : 'View'}
+    </span>
+  );
+}
+
 export default function HomePage() {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
   const fileInputRef = useRef(null);
 
-  const [loggingOut, setLoggingOut] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [loadingDocs, setLoadingDocs] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [ownedDocs, setOwnedDocs] = useState([]);
   const [sharedDocs, setSharedDocs] = useState([]);
   const [busyDocId, setBusyDocId] = useState(null);
@@ -47,12 +53,13 @@ export default function HomePage() {
 
   async function loadDocuments() {
     setLoadingDocs(true);
+    setLoadError('');
     try {
       const data = await fetchMyDocuments();
       setOwnedDocs(data.owned || []);
       setSharedDocs(data.shared || []);
     } catch (err) {
-      setError(err.message || 'Failed to load documents.');
+      setLoadError(err.message || 'Failed to load documents.');
     } finally {
       setLoadingDocs(false);
     }
@@ -77,19 +84,6 @@ export default function HomePage() {
       }
       return null;
     });
-  }
-
-  async function handleLogout() {
-    setError('');
-    setLoggingOut(true);
-    try {
-      closePreview();
-      await logout();
-      navigate('/login', { replace: true });
-    } catch (err) {
-      setError(err.message || 'Unable to log out.');
-      setLoggingOut(false);
-    }
   }
 
   async function handleUpload(event) {
@@ -261,252 +255,294 @@ export default function HomePage() {
   }
 
   return (
-    <main className="container container-wide">
-      <section className="card">
-        <div className="header-row">
-          <div>
-            <h1>TrustVault</h1>
-            <p className="muted">
-              Signed in as {user?.name} ({user?.email})
-            </p>
-          </div>
-          <div className="doc-actions">
-            <Link to="/audit" className="btn btn-secondary nav-link">
-              Audit trail
-            </Link>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleLogout}
-              disabled={loggingOut}
-            >
-              {loggingOut ? 'Logging out…' : 'Log out'}
-            </button>
-          </div>
-        </div>
+    <div className="page-shell">
+      <Navbar onBeforeLogout={closePreview} onError={setError} />
 
-        {notice && (
-          <div className="notice" role="status">
-            {notice}
-          </div>
-        )}
-
-        {error && (
-          <div className="alert" role="alert">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleUpload} className="upload-form">
-          <label className="field">
-            <span>Upload document (PDF, PNG, JPG, TXT — max 5 MB)</span>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".pdf,.png,.jpg,.jpeg,.txt"
-              onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-            />
-          </label>
-          <button type="submit" className="btn" disabled={uploading}>
-            {uploading ? 'Uploading…' : 'Upload'}
-          </button>
-        </form>
-      </section>
-
-      {preview && (
-        <section className="card section-card" aria-label="Document preview">
-          <div className="header-row">
+      <main className="page-main">
+        <section className="card">
+          <div className="section-head">
             <div>
-              <h2>Preview: {preview.name}</h2>
-              <p className="muted">{preview.mimeType}</p>
+              <h1>Documents</h1>
+              <p className="muted">
+                Files are private by default. Grant View or Download access by email and revoke anytime.
+              </p>
             </div>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={closePreview}
-            >
-              Close
-            </button>
           </div>
 
-          {preview.mimeType === 'text/plain' && (
-            <pre className="preview-text">{preview.text}</pre>
+          {notice && (
+            <div className="notice" role="status">
+              {notice}
+            </div>
           )}
-          {(preview.mimeType === 'image/png' || preview.mimeType === 'image/jpeg') && (
-            <img src={preview.url} alt={preview.name} className="preview-image" />
+
+          {error && (
+            <div className="alert" role="alert">
+              {error}
+            </div>
           )}
-          {preview.mimeType === 'application/pdf' && (
-            <iframe
-              src={preview.url}
-              title={preview.name}
-              className="preview-frame"
-            />
-          )}
-          {preview.mimeType !== 'text/plain' &&
-            preview.mimeType !== 'image/png' &&
-            preview.mimeType !== 'image/jpeg' &&
-            preview.mimeType !== 'application/pdf' && (
+
+          <form onSubmit={handleUpload} className="upload-form">
+            <label className="field">
+              <span>Upload document (PDF, PNG, JPG, TXT — max 5 MB)</span>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.txt"
+                onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+              />
+            </label>
+            <div className="upload-actions">
+              <button type="submit" className="btn btn-primary" disabled={uploading}>
+                {uploading ? 'Uploading…' : 'Upload document'}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        {preview && (
+          <section className="card section-card" aria-label="Document preview">
+            <div className="header-row">
+              <div>
+                <h2>Preview: {preview.name}</h2>
+                <p className="muted">{preview.mimeType}</p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={closePreview}
+              >
+                Close
+              </button>
+            </div>
+
+            {preview.mimeType === 'text/plain' && (
+              <pre className="preview-text">{preview.text}</pre>
+            )}
+            {(preview.mimeType === 'image/png' || preview.mimeType === 'image/jpeg') && (
+              <img src={preview.url} alt={preview.name} className="preview-image" />
+            )}
+            {preview.mimeType === 'application/pdf' && (
               <iframe
                 src={preview.url}
                 title={preview.name}
                 className="preview-frame"
-                sandbox=""
               />
             )}
-        </section>
-      )}
+            {preview.mimeType !== 'text/plain' &&
+              preview.mimeType !== 'image/png' &&
+              preview.mimeType !== 'image/jpeg' &&
+              preview.mimeType !== 'application/pdf' && (
+                <iframe
+                  src={preview.url}
+                  title={preview.name}
+                  className="preview-frame"
+                  sandbox=""
+                />
+              )}
+          </section>
+        )}
 
-      <section className="card section-card">
-        <h2>Owned by me</h2>
-        {loadingDocs ? (
-          <p className="muted">Loading documents…</p>
-        ) : ownedDocs.length === 0 ? (
-          <p className="muted">You have not uploaded any documents yet.</p>
-        ) : (
-          <ul className="doc-list">
-            {ownedDocs.map((doc) => {
-              const shareForm = shareForms[doc.id] || { email: '', level: 'view' };
-              const shares = doc.shares || [];
+        <section className="card section-card">
+          <h2>Owned by me</h2>
+          {loadingDocs ? (
+            <p className="state-text" role="status">
+              Loading your documents…
+            </p>
+          ) : loadError ? (
+            <div className="alert state-alert" role="alert">
+              <span>{loadError}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={loadDocuments}
+              >
+                Retry
+              </button>
+            </div>
+          ) : ownedDocs.length === 0 ? (
+            <div className="empty-state">
+              <p className="empty-title">No owned documents yet</p>
+              <p className="muted">
+                Select a PDF, PNG, JPG, or TXT file above and click Upload document to store it privately in Safecloud.
+              </p>
+            </div>
+          ) : (
+            <ul className="doc-list">
+              {ownedDocs.map((doc) => {
+                const shareForm = shareForms[doc.id] || { email: '', level: 'view' };
+                const shares = doc.shares || [];
 
-              return (
-                <li key={doc.id} className="doc-item">
-                  <div className="doc-row">
-                    <div>
-                      <strong>{doc.originalName}</strong>
-                      <div className="doc-meta">
-                        {doc.mimeType} · {formatBytes(doc.size)} ·{' '}
-                        {new Date(doc.createdAt).toLocaleString()}
+                return (
+                  <li key={doc.id} className="doc-item">
+                    <div className="doc-row">
+                      <div className="doc-info">
+                        <strong className="doc-title">{doc.originalName}</strong>
+                        <div className="doc-meta">
+                          <span>{doc.mimeType}</span>
+                          <span>·</span>
+                          <span>{formatBytes(doc.size)}</span>
+                          <span>·</span>
+                          <span>{new Date(doc.createdAt).toLocaleString()}</span>
+                        </div>
+                      </div>
+                      <div className="doc-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleView(doc)}
+                          disabled={busyDocId === doc.id}
+                        >
+                          View
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => handleDownload(doc)}
+                          disabled={busyDocId === doc.id}
+                        >
+                          Download
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => handleDelete(doc)}
+                          disabled={busyDocId === doc.id}
+                        >
+                          Delete
+                        </button>
                       </div>
                     </div>
-                    <div className="doc-actions">
+
+                    <form
+                      className="share-form"
+                      onSubmit={(e) => handleShareSubmit(e, doc)}
+                    >
+                      <input
+                        type="email"
+                        placeholder="Colleague email"
+                        value={shareForm.email}
+                        onChange={(e) =>
+                          updateShareForm(doc.id, { email: e.target.value })
+                        }
+                        required
+                      />
+                      <select
+                        aria-label="Share permission level"
+                        value={shareForm.level}
+                        onChange={(e) =>
+                          updateShareForm(doc.id, { level: e.target.value })
+                        }
+                      >
+                        <option value="view">View</option>
+                        <option value="download">Download</option>
+                      </select>
                       <button
-                        type="button"
-                        className="btn btn-secondary"
-                        onClick={() => handleView(doc)}
+                        type="submit"
+                        className="btn btn-secondary btn-sm"
                         disabled={busyDocId === doc.id}
                       >
-                        View
+                        Share
                       </button>
+                    </form>
+
+                    {shares.length > 0 && (
+                      <ul className="share-list">
+                        {shares.map((share) => (
+                          <li key={share.userId} className="share-item">
+                            <span className="share-recipient">
+                              <span>
+                                {share.name ? `${share.name} (${share.email})` : share.email}
+                              </span>
+                              <PermissionBadge level={share.permission} />
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => handleRevoke(doc, share.userId)}
+                              disabled={busyDocId === doc.id}
+                            >
+                              Revoke
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section className="card section-card">
+          <h2>Shared with me</h2>
+          {loadingDocs ? (
+            <p className="state-text" role="status">
+              Loading shared documents…
+            </p>
+          ) : loadError ? (
+            <div className="alert state-alert" role="alert">
+              <span>{loadError}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={loadDocuments}
+              >
+                Retry
+              </button>
+            </div>
+          ) : sharedDocs.length === 0 ? (
+            <div className="empty-state">
+              <p className="empty-title">No documents shared with you</p>
+              <p className="muted">
+                When another user shares a file with your email address, it will appear here with your current permission level.
+              </p>
+            </div>
+          ) : (
+            <ul className="doc-list">
+              {sharedDocs.map((doc) => (
+                <li key={doc.id} className="doc-item doc-row">
+                  <div className="doc-info">
+                    <div className="doc-title-row">
+                      <strong className="doc-title">{doc.originalName}</strong>
+                      <PermissionBadge level={doc.permission} />
+                    </div>
+                    <div className="doc-meta">
+                      <span>Owner: {doc.owner?.name || doc.owner?.email}</span>
+                      <span>·</span>
+                      <span>{doc.mimeType}</span>
+                      <span>·</span>
+                      <span>{formatBytes(doc.size)}</span>
+                      <span>·</span>
+                      <span>{new Date(doc.createdAt).toLocaleString()}</span>
+                    </div>
+                  </div>
+                  <div className="doc-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleView(doc)}
+                      disabled={busyDocId === doc.id}
+                    >
+                      View
+                    </button>
+                    {doc.permission === 'download' && (
                       <button
                         type="button"
-                        className="btn"
+                        className="btn btn-primary btn-sm"
                         onClick={() => handleDownload(doc)}
                         disabled={busyDocId === doc.id}
                       >
                         Download
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        onClick={() => handleDelete(doc)}
-                        disabled={busyDocId === doc.id}
-                      >
-                        Delete
-                      </button>
-                    </div>
+                    )}
                   </div>
-
-                  <form
-                    className="share-form"
-                    onSubmit={(e) => handleShareSubmit(e, doc)}
-                  >
-                    <input
-                      type="email"
-                      placeholder="Recipient email"
-                      value={shareForm.email}
-                      onChange={(e) =>
-                        updateShareForm(doc.id, { email: e.target.value })
-                      }
-                      required
-                    />
-                    <select
-                      aria-label="Share permission level"
-                      value={shareForm.level}
-                      onChange={(e) =>
-                        updateShareForm(doc.id, { level: e.target.value })
-                      }
-                    >
-                      <option value="view">View</option>
-                      <option value="download">Download</option>
-                    </select>
-                    <button
-                      type="submit"
-                      className="btn btn-secondary"
-                      disabled={busyDocId === doc.id}
-                    >
-                      Share
-                    </button>
-                  </form>
-
-                  {shares.length > 0 && (
-                    <ul className="share-list">
-                      {shares.map((share) => (
-                        <li key={share.userId} className="share-item">
-                          <span>
-                            {share.name ? `${share.name} (${share.email})` : share.email} —{' '}
-                            <strong>{share.permission}</strong>
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => handleRevoke(doc, share.userId)}
-                            disabled={busyDocId === doc.id}
-                          >
-                            Revoke
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
                 </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      <section className="card section-card">
-        <h2>Shared with me</h2>
-        {loadingDocs ? (
-          <p className="muted">Loading documents…</p>
-        ) : sharedDocs.length === 0 ? (
-          <p className="muted">No documents have been shared with you.</p>
-        ) : (
-          <ul className="doc-list">
-            {sharedDocs.map((doc) => (
-              <li key={doc.id} className="doc-item doc-row">
-                <div>
-                  <strong>{doc.originalName}</strong>
-                  <div className="doc-meta">
-                    Owner: {doc.owner?.name || doc.owner?.email} · Permission:{' '}
-                    {doc.permission} · {doc.mimeType} · {formatBytes(doc.size)}
-                  </div>
-                </div>
-                <div className="doc-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => handleView(doc)}
-                    disabled={busyDocId === doc.id}
-                  >
-                    View
-                  </button>
-                  {doc.permission === 'download' && (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => handleDownload(doc)}
-                      disabled={busyDocId === doc.id}
-                    >
-                      Download
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </main>
+              ))}
+            </ul>
+          )}
+        </section>
+      </main>
+    </div>
   );
 }
