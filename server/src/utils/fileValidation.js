@@ -11,7 +11,7 @@ const utf8FatalDecoder = new TextDecoder('utf-8', { fatal: true });
 function sanitizeFilename(rawName) {
   const base = path.basename(String(rawName || 'document')).replace(/[\x00-\x1f\x7f]/g, '');
   const trimmed = base.trim();
-  if (!trimmed) {
+  if (!trimmed || trimmed === '.' || trimmed === '..') {
     return 'document';
   }
   return trimmed.slice(0, 255);

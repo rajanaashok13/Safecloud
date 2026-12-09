@@ -55,6 +55,20 @@ const documentSchema = new mongoose.Schema(
     shares: {
       type: [shareSchema],
       default: [],
+      validate: {
+        validator(entries) {
+          const seen = new Set();
+          for (const entry of entries || []) {
+            const id = String(entry.userId);
+            if (seen.has(id)) {
+              return false;
+            }
+            seen.add(id);
+          }
+          return true;
+        },
+        message: 'A document can only have one share entry per user.',
+      },
     },
     deletedAt: {
       type: Date,
@@ -82,11 +96,29 @@ export function sanitizeOwnedDocument(doc) {
   };
 }
 
+export function upsertShareEntry(doc, { userId, permission }) {
+  const targetId = String(userId);
+  const existing = (doc.shares || []).find(
+    (entry) => String(entry.userId) === targetId
+  );
+  if (existing) {
+    existing.permission = permission;
+    existing.grantedAt = new Date();
+  } else {
+    doc.shares.push({ userId, permission, grantedAt: new Date() });
+  }
+}
+
 export function sanitizeSharedDocument(doc, viewerUserId) {
   const viewerIdStr = String(viewerUserId);
-  const shareEntry = (doc.shares || []).find(
+  const matchingShares = (doc.shares || []).filter(
     (entry) => String(entry.userId) === viewerIdStr
   );
+  const highestPermission = matchingShares.some(
+    (entry) => entry.permission === 'download'
+  )
+    ? 'download'
+    : matchingShares[0]?.permission ?? null;
 
   const owner =
     doc.ownerId && typeof doc.ownerId === 'object' && doc.ownerId._id
@@ -104,7 +136,7 @@ export function sanitizeSharedDocument(doc, viewerUserId) {
     size: doc.size,
     createdAt: doc.createdAt,
     owner,
-    permission: shareEntry?.permission ?? null,
+    permission: highestPermission,
   };
 }
 

@@ -6,7 +6,8 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcrypt';
 import createApp from '../src/app.js';
 import User from '../src/models/User.js';
-import Document from '../src/models/Document.js';
+import Document, { upsertShareEntry } from '../src/models/Document.js';
+import { sanitizeHeaderFilename } from '../src/routes/documents.js';
 import AuditLog from '../src/models/AuditLog.js';
 import { recordAudit, verifyAuditChain } from '../src/services/auditService.js';
 import {
@@ -393,5 +394,86 @@ describe('Documents View and Download API', () => {
 
     const verification = await verifyAuditChain();
     assert.equal(verification.valid, true, verification.error);
+  });
+
+  it('enforces one share per user, updates on re-sharing, and uses highest level if duplicates exist', async () => {
+    const app = createTestApp();
+    const alice = await signupAndLogin(app, {
+      name: 'Alice',
+      email: 'alice@example.com',
+    });
+    const bob = await signupAndLogin(app, {
+      name: 'Bob',
+      email: 'bob@example.com',
+    });
+
+    const uploaded = await uploadSampleFile(alice.agent, alice.csrfToken, TXT_BYTES, 'shared.txt');
+    const doc = await Document.findById(uploaded.id);
+    const bobObjectId = new mongoose.Types.ObjectId(bob.user.id);
+
+    upsertShareEntry(doc, { userId: bobObjectId, permission: 'view' });
+    await doc.save();
+    assert.equal(doc.shares.length, 1);
+    assert.equal(doc.shares[0].permission, 'view');
+
+    // Re-sharing updates existing entry instead of creating a duplicate
+    upsertShareEntry(doc, { userId: bobObjectId, permission: 'download' });
+    await doc.save();
+    assert.equal(doc.shares.length, 1);
+    assert.equal(doc.shares[0].permission, 'download');
+
+    // Direct duplicate push is rejected by schema validation
+    doc.shares.push({ userId: bobObjectId, permission: 'view' });
+    await assert.rejects(() => doc.save(), /one share entry per user/i);
+
+    // If duplicates somehow exist in raw DB, access check & list pick highest level ('download')
+    await Document.collection.updateOne(
+      { _id: doc._id },
+      {
+        $set: {
+          shares: [
+            { userId: bobObjectId, permission: 'view' },
+            { userId: bobObjectId, permission: 'download' },
+          ],
+        },
+      }
+    );
+
+    const bobList = await bob.agent.get('/api/documents').expect(200);
+    assert.equal(bobList.body.shared.length, 1);
+    assert.equal(bobList.body.shared[0].permission, 'download');
+
+    await bob.agent.get(`/api/documents/${uploaded.id}/view`).expect(200);
+    await bob.agent.get(`/api/documents/${uploaded.id}/download`).expect(200);
+  });
+
+  it('treats "." and ".." filenames as "document" in headers', async () => {
+    assert.equal(sanitizeHeaderFilename('.'), 'document');
+    assert.equal(sanitizeHeaderFilename('..'), 'document');
+    assert.equal(sanitizeHeaderFilename('   '), 'document');
+
+    const app = createTestApp();
+    const alice = await signupAndLogin(app, {
+      name: 'Alice',
+      email: 'alice@example.com',
+    });
+    const uploaded = await uploadSampleFile(alice.agent, alice.csrfToken, TXT_BYTES, 'normal.txt');
+
+    await Document.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(uploaded.id) },
+      { $set: { originalName: '..' } }
+    );
+
+    const viewRes = await alice.agent.get(`/api/documents/${uploaded.id}/view`).expect(200);
+    assert.equal(
+      viewRes.headers['content-disposition'],
+      'inline; filename="document"; filename*=UTF-8\'\'document'
+    );
+
+    const dlRes = await alice.agent.get(`/api/documents/${uploaded.id}/download`).expect(200);
+    assert.equal(
+      dlRes.headers['content-disposition'],
+      'attachment; filename="document"; filename*=UTF-8\'\'document'
+    );
   });
 });

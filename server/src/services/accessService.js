@@ -32,15 +32,21 @@ export async function authorizeDocumentAccess({
     return { allowed: true, document: doc, permission: 'owner' };
   }
 
-  const share = (doc.shares || []).find(
+  const matchingShares = (doc.shares || []).filter(
     (entry) => String(entry.userId) === requesterId
   );
 
-  if (!share) {
+  if (matchingShares.length === 0) {
     return { allowed: false, status: 404 };
   }
 
-  if (requiredPermission === 'download' && share.permission !== 'download') {
+  const effectivePermission = matchingShares.some(
+    (entry) => entry.permission === 'download'
+  )
+    ? 'download'
+    : 'view';
+
+  if (requiredPermission === 'download' && effectivePermission !== 'download') {
     return {
       allowed: false,
       status: 403,
@@ -51,7 +57,7 @@ export async function authorizeDocumentAccess({
   return {
     allowed: true,
     document: doc,
-    permission: share.permission,
+    permission: effectivePermission,
   };
 }
 

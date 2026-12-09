@@ -101,7 +101,10 @@ export function sanitizeHeaderFilename(rawName) {
     .basename(String(rawName || 'document'))
     .replace(/[\x00-\x1f\x7f"\\/;]/g, '_')
     .trim();
-  return base || 'document';
+  if (!base || base === '.' || base === '..') {
+    return 'document';
+  }
+  return base;
 }
 
 function encodeRfc5987(value) {

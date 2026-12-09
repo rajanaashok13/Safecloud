@@ -19,7 +19,10 @@ function sanitizeDownloadFilename(rawName) {
   const str = String(rawName || 'document');
   const base = str.split(/[/\\]/).pop() || 'document';
   const cleaned = base.replace(/[\x00-\x1f\x7f"\\/;<>:|?*]/g, '_').trim();
-  return cleaned || 'document';
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return 'document';
+  }
+  return cleaned;
 }
 
 export default function HomePage() {
@@ -127,9 +130,10 @@ export default function HomePage() {
     setBusyDocId(doc.id);
     try {
       const { blob, contentType } = await fetchDocumentContent(doc.id, 'view');
-      const effectiveType = doc.mimeType || contentType;
+      const serverType = contentType.split(';')[0].trim().toLowerCase();
+      const effectiveType = serverType || doc.mimeType;
 
-      if (effectiveType.startsWith('text/plain')) {
+      if (effectiveType === 'text/plain') {
         const text = await blob.text();
         closePreview();
         setPreview({
@@ -251,9 +255,19 @@ export default function HomePage() {
               src={preview.url}
               title={preview.name}
               className="preview-frame"
-              sandbox=""
             />
           )}
+          {preview.mimeType !== 'text/plain' &&
+            preview.mimeType !== 'image/png' &&
+            preview.mimeType !== 'image/jpeg' &&
+            preview.mimeType !== 'application/pdf' && (
+              <iframe
+                src={preview.url}
+                title={preview.name}
+                className="preview-frame"
+                sandbox=""
+              />
+            )}
         </section>
       )}
 

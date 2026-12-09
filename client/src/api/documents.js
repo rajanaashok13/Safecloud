@@ -31,8 +31,14 @@ export async function fetchDocumentContent(id, mode) {
     throw error;
   }
 
+  const contentType = response.headers.get('content-type') || '';
+  const buffer = await response.arrayBuffer();
+  const blob = new Blob([buffer], {
+    type: contentType || 'application/octet-stream',
+  });
+
   return {
-    blob: await response.blob(),
-    contentType: response.headers.get('content-type') || '',
+    blob,
+    contentType,
   };
 }
