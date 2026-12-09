@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import { getDatabaseStatus } from './config/db.js';
 import { csrfProtection } from './middleware/csrf.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createDocumentsRouter } from './routes/documents.js';
 
 export const SESSION_COOKIE_NAME = 'trustvault.sid';
 
@@ -90,6 +91,12 @@ export function createApp(options = {}) {
       cookieOptions,
       bcryptRounds: options.bcryptRounds ?? 12,
       loginRateLimitOptions: options.loginRateLimitOptions,
+      recordAudit: options.recordAudit,
+    })
+  );
+  app.use(
+    '/api/documents',
+    createDocumentsRouter({
       recordAudit: options.recordAudit,
     })
   );

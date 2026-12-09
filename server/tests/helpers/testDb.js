@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import User from '../../src/models/User.js';
+import Document from '../../src/models/Document.js';
 import AuditHead from '../../src/models/AuditHead.js';
 import AuditLog from '../../src/models/AuditLog.js';
 
@@ -67,7 +68,7 @@ export async function startTestDatabase() {
   assertSafeTestUri(testUri);
 
   await mongoose.connect(testUri);
-  await Promise.all([User.init(), AuditHead.init(), AuditLog.init()]);
+  await Promise.all([User.init(), Document.init(), AuditHead.init(), AuditLog.init()]);
 }
 
 export async function clearTestDatabase() {

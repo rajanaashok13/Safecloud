@@ -1,54 +1,6 @@
-let csrfToken = null;
+import { apiRequest, clearCsrfToken, initCsrf } from './http.js';
 
-export async function initCsrf() {
-  const response = await fetch('/api/auth/csrf', {
-    method: 'GET',
-    credentials: 'include',
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(data.error || 'Failed to initialize CSRF token.');
-  }
-  csrfToken = data.csrfToken;
-  return csrfToken;
-}
-
-async function apiRequest(path, { method = 'GET', body } = {}) {
-  const isMutation = method !== 'GET' && method !== 'HEAD';
-  if (isMutation && !csrfToken) {
-    await initCsrf();
-  }
-
-  const headers = {};
-  if (body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (isMutation && csrfToken) {
-    headers['X-CSRF-Token'] = csrfToken;
-  }
-
-  const response = await fetch(path, {
-    method,
-    credentials: 'include',
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-
-  const data = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    const error = new Error(data.error || 'Request failed.');
-    error.status = response.status;
-    error.details = data.details || null;
-    throw error;
-  }
-
-  if (data.csrfToken) {
-    csrfToken = data.csrfToken;
-  }
-
-  return data;
-}
+export { initCsrf };
 
 export async function fetchCurrentUser() {
   try {
@@ -80,6 +32,6 @@ export async function loginRequest({ email, password }) {
 
 export async function logoutRequest() {
   await apiRequest('/api/auth/logout', { method: 'POST' });
-  csrfToken = null;
+  clearCsrfToken();
   await initCsrf();
 }
