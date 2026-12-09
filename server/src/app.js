@@ -100,6 +100,7 @@ export function createApp(options = {}) {
       recordAudit: options.recordAudit,
       findGridFSFile: options.findGridFSFile,
       openGridFSDownloadStream: options.openGridFSDownloadStream,
+      deleteGridFSFile: options.deleteGridFSFile,
     })
   );
 

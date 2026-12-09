@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import {
+  deleteDocument,
   fetchDocumentContent,
   fetchMyDocuments,
+  revokeShare,
+  shareDocument,
   uploadDocument,
 } from '../api/documents.js';
 
@@ -37,6 +40,7 @@ export default function HomePage() {
   const [ownedDocs, setOwnedDocs] = useState([]);
   const [sharedDocs, setSharedDocs] = useState([]);
   const [busyDocId, setBusyDocId] = useState(null);
+  const [shareForms, setShareForms] = useState({});
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -180,6 +184,82 @@ export default function HomePage() {
     }
   }
 
+  function updateShareForm(docId, patch) {
+    setShareForms((prev) => ({
+      ...prev,
+      [docId]: {
+        email: prev[docId]?.email ?? '',
+        level: prev[docId]?.level ?? 'view',
+        ...patch,
+      },
+    }));
+  }
+
+  async function handleShareSubmit(event, doc) {
+    event.preventDefault();
+    setError('');
+    setNotice('');
+
+    const form = shareForms[doc.id] || { email: '', level: 'view' };
+    const trimmedEmail = form.email.trim();
+    if (!trimmedEmail) {
+      setError('Recipient email is required.');
+      return;
+    }
+
+    setBusyDocId(doc.id);
+    try {
+      const updated = await shareDocument(doc.id, {
+        email: trimmedEmail,
+        level: form.level,
+      });
+      setOwnedDocs((prev) =>
+        prev.map((item) => (item.id === doc.id ? updated : item))
+      );
+      updateShareForm(doc.id, { email: '' });
+      setNotice(`Updated sharing for "${doc.originalName}".`);
+    } catch (err) {
+      setError(err.message || 'Failed to share document.');
+    } finally {
+      setBusyDocId(null);
+    }
+  }
+
+  async function handleRevoke(doc, shareUserId) {
+    setError('');
+    setNotice('');
+    setBusyDocId(doc.id);
+    try {
+      const updated = await revokeShare(doc.id, shareUserId);
+      setOwnedDocs((prev) =>
+        prev.map((item) => (item.id === doc.id ? updated : item))
+      );
+      setNotice(`Revoked access to "${doc.originalName}".`);
+    } catch (err) {
+      setError(err.message || 'Failed to revoke access.');
+    } finally {
+      setBusyDocId(null);
+    }
+  }
+
+  async function handleDelete(doc) {
+    setError('');
+    setNotice('');
+    setBusyDocId(doc.id);
+    try {
+      await deleteDocument(doc.id);
+      setOwnedDocs((prev) => prev.filter((item) => item.id !== doc.id));
+      if (preview?.id === doc.id) {
+        closePreview();
+      }
+      setNotice(`Deleted "${doc.originalName}".`);
+    } catch (err) {
+      setError(err.message || 'Failed to delete document.');
+    } finally {
+      setBusyDocId(null);
+    }
+  }
+
   return (
     <main className="container container-wide">
       <section className="card">
@@ -279,35 +359,103 @@ export default function HomePage() {
           <p className="muted">You have not uploaded any documents yet.</p>
         ) : (
           <ul className="doc-list">
-            {ownedDocs.map((doc) => (
-              <li key={doc.id} className="doc-item doc-row">
-                <div>
-                  <strong>{doc.originalName}</strong>
-                  <div className="doc-meta">
-                    {doc.mimeType} · {formatBytes(doc.size)} ·{' '}
-                    {new Date(doc.createdAt).toLocaleString()}
+            {ownedDocs.map((doc) => {
+              const shareForm = shareForms[doc.id] || { email: '', level: 'view' };
+              const shares = doc.shares || [];
+
+              return (
+                <li key={doc.id} className="doc-item">
+                  <div className="doc-row">
+                    <div>
+                      <strong>{doc.originalName}</strong>
+                      <div className="doc-meta">
+                        {doc.mimeType} · {formatBytes(doc.size)} ·{' '}
+                        {new Date(doc.createdAt).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="doc-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => handleView(doc)}
+                        disabled={busyDocId === doc.id}
+                      >
+                        View
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => handleDownload(doc)}
+                        disabled={busyDocId === doc.id}
+                      >
+                        Download
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        onClick={() => handleDelete(doc)}
+                        disabled={busyDocId === doc.id}
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
-                </div>
-                <div className="doc-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => handleView(doc)}
-                    disabled={busyDocId === doc.id}
+
+                  <form
+                    className="share-form"
+                    onSubmit={(e) => handleShareSubmit(e, doc)}
                   >
-                    View
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => handleDownload(doc)}
-                    disabled={busyDocId === doc.id}
-                  >
-                    Download
-                  </button>
-                </div>
-              </li>
-            ))}
+                    <input
+                      type="email"
+                      placeholder="Recipient email"
+                      value={shareForm.email}
+                      onChange={(e) =>
+                        updateShareForm(doc.id, { email: e.target.value })
+                      }
+                      required
+                    />
+                    <select
+                      aria-label="Share permission level"
+                      value={shareForm.level}
+                      onChange={(e) =>
+                        updateShareForm(doc.id, { level: e.target.value })
+                      }
+                    >
+                      <option value="view">View</option>
+                      <option value="download">Download</option>
+                    </select>
+                    <button
+                      type="submit"
+                      className="btn btn-secondary"
+                      disabled={busyDocId === doc.id}
+                    >
+                      Share
+                    </button>
+                  </form>
+
+                  {shares.length > 0 && (
+                    <ul className="share-list">
+                      {shares.map((share) => (
+                        <li key={share.userId} className="share-item">
+                          <span>
+                            {share.name ? `${share.name} (${share.email})` : share.email} —{' '}
+                            <strong>{share.permission}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleRevoke(doc, share.userId)}
+                            disabled={busyDocId === doc.id}
+                          >
+                            Revoke
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

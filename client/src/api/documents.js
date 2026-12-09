@@ -42,3 +42,30 @@ export async function fetchDocumentContent(id, mode) {
     contentType,
   };
 }
+
+export async function shareDocument(id, { email, level }) {
+  const data = await apiRequest(
+    `/api/documents/${encodeURIComponent(id)}/shares`,
+    {
+      method: 'POST',
+      body: { email, level },
+    }
+  );
+  return data.document;
+}
+
+export async function revokeShare(id, userId) {
+  const data = await apiRequest(
+    `/api/documents/${encodeURIComponent(id)}/shares/${encodeURIComponent(userId)}`,
+    {
+      method: 'DELETE',
+    }
+  );
+  return data.document;
+}
+
+export async function deleteDocument(id) {
+  return apiRequest(`/api/documents/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}

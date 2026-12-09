@@ -84,15 +84,30 @@ const documentSchema = new mongoose.Schema(
 documentSchema.index({ 'shares.userId': 1 });
 
 /**
- * Returns a public-safe document representation without gridFsFileId or other users' shares.
+ * Returns a public-safe document representation for the owner without gridFsFileId.
  */
 export function sanitizeOwnedDocument(doc) {
+  const shares = (doc.shares || []).map((entry) => {
+    const populatedUser =
+      entry.userId && typeof entry.userId === 'object' && entry.userId._id;
+
+    return {
+      userId: populatedUser ? entry.userId._id.toString() : String(entry.userId),
+      ...(populatedUser
+        ? { name: entry.userId.name, email: entry.userId.email }
+        : {}),
+      permission: entry.permission,
+      grantedAt: entry.grantedAt,
+    };
+  });
+
   return {
     id: doc._id.toString(),
     originalName: doc.originalName,
     mimeType: doc.mimeType,
     size: doc.size,
     createdAt: doc.createdAt,
+    shares,
   };
 }
 
