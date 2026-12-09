@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import {
   deleteDocument,
@@ -270,14 +270,19 @@ export default function HomePage() {
               Signed in as {user?.name} ({user?.email})
             </p>
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleLogout}
-            disabled={loggingOut}
-          >
-            {loggingOut ? 'Logging out…' : 'Log out'}
-          </button>
+          <div className="doc-actions">
+            <Link to="/audit" className="btn btn-secondary nav-link">
+              Audit trail
+            </Link>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleLogout}
+              disabled={loggingOut}
+            >
+              {loggingOut ? 'Logging out…' : 'Log out'}
+            </button>
+          </div>
         </div>
 
         {notice && (

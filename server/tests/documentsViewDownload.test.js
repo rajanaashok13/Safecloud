@@ -1,10 +1,11 @@
 import { PassThrough } from 'node:stream';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import express from 'express';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import bcrypt from 'bcrypt';
-import createApp from '../src/app.js';
+import createApp, { errorHandler } from '../src/app.js';
 import User from '../src/models/User.js';
 import Document, { upsertShareEntry } from '../src/models/Document.js';
 import { sanitizeHeaderFilename } from '../src/routes/documents.js';
@@ -19,13 +20,28 @@ import {
 const PDF_BYTES = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
 const TXT_BYTES = Buffer.from('Confidential TrustVault Text Content\n', 'utf8');
 
+const pendingRequests = new Set();
+
 function createTestApp(overrides = {}) {
-  return createApp({
+  const innerApp = createApp({
     sessionSecret: 'test-session-secret',
     mongoClient: mongoose.connection.getClient(),
     bcryptRounds: 4,
     ...overrides,
   });
+
+  const trackedApp = express();
+  trackedApp.use((_req, res, next) => {
+    const done = new Promise((resolve) => {
+      res.once('finish', resolve);
+      res.once('close', resolve);
+    });
+    pendingRequests.add(done);
+    done.finally(() => pendingRequests.delete(done));
+    next();
+  });
+  trackedApp.use(innerApp);
+  return trackedApp;
 }
 
 async function signupAndLogin(app, { name, email, password = 'StrongPassword123' }) {
@@ -76,6 +92,7 @@ describe('Documents View and Download API', () => {
   });
 
   after(async () => {
+    await Promise.all([...pendingRequests]);
     await stopTestDatabase();
   });
 
@@ -323,9 +340,11 @@ describe('Documents View and Download API', () => {
 
   it('ends response with error and logs once without a second audit entry if stream fails after audit write', async () => {
     let streamMode = 'pre-data-error';
+    const openedStreams = [];
     const app = createTestApp({
       openGridFSDownloadStream: () => {
         const stream = new PassThrough();
+        openedStreams.push(stream);
         if (streamMode === 'pre-data-error') {
           process.nextTick(() => stream.destroy(new Error('Simulated pre-data stream error')));
         } else {
@@ -353,8 +372,67 @@ describe('Documents View and Download API', () => {
     await assert.rejects(() => alice.agent.get(`/api/documents/${doc.id}/download`));
     assert.equal(await AuditLog.countDocuments({ action: 'download' }), 1);
 
+    await Promise.all(
+      openedStreams.map((s) =>
+        s.closed ? Promise.resolve() : new Promise((resolve) => s.once('close', resolve))
+      )
+    );
+
     const verification = await verifyAuditChain();
     assert.equal(verification.valid, true, verification.error);
+  });
+
+  it('does not throw ERR_HTTP_HEADERS_SENT when a stream or error occurs mid-response', async () => {
+    const uncaughtErrors = [];
+    const onUncaught = (err) => uncaughtErrors.push(err);
+    process.on('uncaughtException', onUncaught);
+
+    try {
+      // 1. Mid-response stream failure through /api/documents/:id/download
+      const openedStreams = [];
+      const app = createTestApp({
+        openGridFSDownloadStream: () => {
+          const stream = new PassThrough();
+          openedStreams.push(stream);
+          process.nextTick(() => {
+            stream.write(Buffer.from('partial-chunk'));
+            process.nextTick(() => stream.destroy(new Error('Mid-response failure')));
+          });
+          return stream;
+        },
+      });
+
+      const alice = await signupAndLogin(app, {
+        name: 'Alice',
+        email: 'alice@example.com',
+      });
+      const doc = await uploadSampleFile(alice.agent, alice.csrfToken, TXT_BYTES, 'midfail.txt');
+
+      await assert.rejects(() => alice.agent.get(`/api/documents/${doc.id}/download`));
+      await Promise.all(
+        openedStreams.map((s) =>
+          s.closed ? Promise.resolve() : new Promise((resolve) => s.once('close', resolve))
+        )
+      );
+
+      // 2. Global errorHandler receiving next(err) after res.headersSent === true
+      const testApp = express();
+      testApp.get('/mid-error', (_req, res, next) => {
+        res.status(200);
+        res.write('first-chunk');
+        next(new Error('Simulated mid-response error passed to errorHandler'));
+      });
+      testApp.use(errorHandler);
+
+      await assert.rejects(() => request(testApp).get('/mid-error'));
+
+      const headersSentErrors = uncaughtErrors.filter(
+        (err) => err?.code === 'ERR_HTTP_HEADERS_SENT'
+      );
+      assert.equal(headersSentErrors.length, 0);
+    } finally {
+      process.off('uncaughtException', onUncaught);
+    }
   });
 
   it('handles HEAD and Range requests so they cannot skip auditing or create duplicate entries', async () => {

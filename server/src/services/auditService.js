@@ -182,91 +182,124 @@ export async function recordAudit(event, options = {}) {
 }
 
 /**
- * Verifies the audit chain's sequence continuity, SHA-256 links, and match with AuditHead.
+ * Verifies the audit chain using a cursor, checking sequence continuity,
+ * SHA-256 links, and match with AuditHead.
  */
 export async function verifyAuditChain() {
-  const [head, entries] = await Promise.all([
+  const [head, totalCount] = await Promise.all([
     AuditHead.findById(AUDIT_HEAD_ID).lean(),
-    AuditLog.find().sort({ seq: 1 }).lean(),
+    AuditLog.countDocuments(),
   ]);
 
+  const headSeq = head ? head.seq : null;
+  const headHash = head ? head.hash : null;
+
   if (!head) {
-    if (entries.length === 0) {
-      return { valid: true, count: 0 };
+    if (totalCount === 0) {
+      return { valid: true, count: 0, headSeq: null, headHash: null };
     }
     return {
       valid: false,
-      count: entries.length,
+      count: totalCount,
+      headSeq: null,
+      headHash: null,
+      firstBrokenSeq: 1,
       error: 'Missing AuditHead document while AuditLog entries exist.',
     };
   }
 
-  if (entries.length === 0) {
+  let expectedPrevHash = GENESIS_PREV_HASH;
+  let index = 0;
+  let newest = null;
+
+  const cursor = AuditLog.find().sort({ seq: 1 }).lean().cursor();
+
+  try {
+    for await (const entry of cursor) {
+      const expectedSeq = index + 1;
+
+      if (entry.seq !== expectedSeq) {
+        return {
+          valid: false,
+          count: totalCount,
+          headSeq,
+          headHash,
+          firstBrokenSeq: expectedSeq,
+          error: `Sequence gap at index ${index}: expected ${expectedSeq}, got ${entry.seq}`,
+        };
+      }
+
+      if (entry.prevHash !== expectedPrevHash) {
+        return {
+          valid: false,
+          count: totalCount,
+          headSeq,
+          headHash,
+          firstBrokenSeq: entry.seq,
+          error: `Broken prevHash at seq ${entry.seq}`,
+        };
+      }
+
+      const expectedHash = computeAuditHash({
+        seq: entry.seq,
+        actorId: entry.actorId,
+        action: entry.action,
+        targetType: entry.targetType,
+        documentId: entry.documentId,
+        metadata: entry.metadata,
+        timestamp: entry.timestamp,
+        prevHash: entry.prevHash,
+      });
+
+      if (entry.hash !== expectedHash) {
+        return {
+          valid: false,
+          count: totalCount,
+          headSeq,
+          headHash,
+          firstBrokenSeq: entry.seq,
+          error: `Hash mismatch at seq ${entry.seq}`,
+        };
+      }
+
+      expectedPrevHash = entry.hash;
+      newest = entry;
+      index += 1;
+    }
+  } finally {
+    await cursor.close();
+  }
+
+  if (!newest) {
     if (head.seq === 0 && head.hash === GENESIS_PREV_HASH) {
-      return { valid: true, count: 0 };
+      return { valid: true, count: 0, headSeq, headHash };
     }
     return {
       valid: false,
       count: 0,
+      headSeq,
+      headHash,
+      firstBrokenSeq: 1,
       error: `AuditHead mismatch: head seq is ${head.seq} but AuditLog is empty.`,
     };
   }
 
-  let expectedPrevHash = GENESIS_PREV_HASH;
-
-  for (let index = 0; index < entries.length; index += 1) {
-    const entry = entries[index];
-    const expectedSeq = index + 1;
-
-    if (entry.seq !== expectedSeq) {
-      return {
-        valid: false,
-        count: entries.length,
-        error: `Sequence gap at index ${index}: expected ${expectedSeq}, got ${entry.seq}`,
-      };
-    }
-
-    if (entry.prevHash !== expectedPrevHash) {
-      return {
-        valid: false,
-        count: entries.length,
-        error: `Broken prevHash at seq ${entry.seq}`,
-      };
-    }
-
-    const expectedHash = computeAuditHash({
-      seq: entry.seq,
-      actorId: entry.actorId,
-      action: entry.action,
-      targetType: entry.targetType,
-      documentId: entry.documentId,
-      metadata: entry.metadata,
-      timestamp: entry.timestamp,
-      prevHash: entry.prevHash,
-    });
-
-    if (entry.hash !== expectedHash) {
-      return {
-        valid: false,
-        count: entries.length,
-        error: `Hash mismatch at seq ${entry.seq}`,
-      };
-    }
-
-    expectedPrevHash = entry.hash;
-  }
-
-  const newest = entries[entries.length - 1];
   if (newest.seq !== head.seq || newest.hash !== head.hash) {
+    const firstBrokenSeq = head.seq > newest.seq ? newest.seq + 1 : newest.seq;
     return {
       valid: false,
-      count: entries.length,
+      count: totalCount,
+      headSeq,
+      headHash,
+      firstBrokenSeq,
       error: `AuditHead mismatch: newest entry is seq ${newest.seq}, head seq is ${head.seq}.`,
     };
   }
 
   return {
     valid: true,
-    count: entries.length,
+    count: totalCount,
+    headSeq,
+    headHash,
   };
 }

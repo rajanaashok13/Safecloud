@@ -6,6 +6,7 @@ import { getDatabaseStatus } from './config/db.js';
 import { csrfProtection } from './middleware/csrf.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createDocumentsRouter } from './routes/documents.js';
+import { createAuditRouter } from './routes/audit.js';
 
 export const SESSION_COOKIE_NAME = 'trustvault.sid';
 
@@ -37,6 +38,14 @@ function buildSessionStore({ sessionStore, mongoClient, mongoUrl, isProduction }
   }
   console.warn('MongoDB is not connected; falling back to in-memory session store in development.');
   return undefined;
+}
+
+export function errorHandler(err, _req, res, next) {
+  console.error('Unhandled server error:', err);
+  if (res.headersSent) {
+    return next(err);
+  }
+  return res.status(500).json({ error: 'Internal server error.' });
 }
 
 export function createApp(options = {}) {
@@ -103,11 +112,14 @@ export function createApp(options = {}) {
       deleteGridFSFile: options.deleteGridFSFile,
     })
   );
+  app.use(
+    '/api/audit',
+    createAuditRouter({
+      verifyAuditChain: options.verifyAuditChain,
+    })
+  );
 
-  app.use((err, _req, res, _next) => {
-    console.error('Unhandled server error:', err);
-    res.status(500).json({ error: 'Internal server error.' });
-  });
+  app.use(errorHandler);
 
   return app;
 }

@@ -13,6 +13,7 @@ const auditLogSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
       immutable: true,
+      index: true,
     },
     action: {
       type: String,
@@ -27,8 +28,10 @@ const auditLogSchema = new mongoose.Schema(
     },
     documentId: {
       type: mongoose.Schema.Types.ObjectId,
+      ref: 'Document',
       default: null,
       immutable: true,
+      index: true,
     },
     metadata: {
       type: mongoose.Schema.Types.Mixed,
@@ -57,6 +60,9 @@ const auditLogSchema = new mongoose.Schema(
     minimize: false,
   }
 );
+
+auditLogSchema.index({ documentId: 1, seq: -1 });
+auditLogSchema.index({ actorId: 1, seq: -1 });
 
 auditLogSchema.pre('save', function blockExistingSave() {
   if (!this.isNew) {
