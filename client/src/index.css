@@ -57,6 +57,49 @@ body {
   color: #475569;
 }
 
+.doc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.doc-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.preview-text {
+  margin: 0;
+  padding: 1rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 420px;
+  overflow: auto;
+  font-size: 0.9rem;
+}
+
+.preview-image {
+  display: block;
+  max-width: 100%;
+  max-height: 480px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+}
+
+.preview-frame {
+  width: 100%;
+  height: 520px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
 .card {
   background: #ffffff;
   border: 1px solid #e2e8f0;

@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
-import { fetchMyDocuments, uploadDocument } from '../api/documents.js';
+import {
+  fetchDocumentContent,
+  fetchMyDocuments,
+  uploadDocument,
+} from '../api/documents.js';
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
@@ -9,6 +13,13 @@ function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function sanitizeDownloadFilename(rawName) {
+  const str = String(rawName || 'document');
+  const base = str.split(/[/\\]/).pop() || 'document';
+  const cleaned = base.replace(/[\x00-\x1f\x7f"\\/;<>:|?*]/g, '_').trim();
+  return cleaned || 'document';
 }
 
 export default function HomePage() {
@@ -22,6 +33,8 @@ export default function HomePage() {
   const [loadingDocs, setLoadingDocs] = useState(true);
   const [ownedDocs, setOwnedDocs] = useState([]);
   const [sharedDocs, setSharedDocs] = useState([]);
+  const [busyDocId, setBusyDocId] = useState(null);
+  const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -42,10 +55,28 @@ export default function HomePage() {
     loadDocuments();
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (preview?.url) {
+        URL.revokeObjectURL(preview.url);
+      }
+    };
+  }, [preview]);
+
+  function closePreview() {
+    setPreview((current) => {
+      if (current?.url) {
+        URL.revokeObjectURL(current.url);
+      }
+      return null;
+    });
+  }
+
   async function handleLogout() {
     setError('');
     setLoggingOut(true);
     try {
+      closePreview();
       await logout();
       navigate('/login', { replace: true });
     } catch (err) {
@@ -87,6 +118,61 @@ export default function HomePage() {
       setError(err.message || 'Failed to upload document.');
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function handleView(doc) {
+    setError('');
+    setNotice('');
+    setBusyDocId(doc.id);
+    try {
+      const { blob, contentType } = await fetchDocumentContent(doc.id, 'view');
+      const effectiveType = doc.mimeType || contentType;
+
+      if (effectiveType.startsWith('text/plain')) {
+        const text = await blob.text();
+        closePreview();
+        setPreview({
+          id: doc.id,
+          name: doc.originalName,
+          mimeType: 'text/plain',
+          text,
+        });
+      } else {
+        const objectUrl = URL.createObjectURL(blob);
+        closePreview();
+        setPreview({
+          id: doc.id,
+          name: doc.originalName,
+          mimeType: effectiveType,
+          url: objectUrl,
+        });
+      }
+    } catch (err) {
+      setError(err.message || 'Unable to view document.');
+    } finally {
+      setBusyDocId(null);
+    }
+  }
+
+  async function handleDownload(doc) {
+    setError('');
+    setNotice('');
+    setBusyDocId(doc.id);
+    try {
+      const { blob } = await fetchDocumentContent(doc.id, 'download');
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = sanitizeDownloadFilename(doc.originalName);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (err) {
+      setError(err.message || 'Unable to download document.');
+    } finally {
+      setBusyDocId(null);
     }
   }
 
@@ -138,6 +224,39 @@ export default function HomePage() {
         </form>
       </section>
 
+      {preview && (
+        <section className="card section-card" aria-label="Document preview">
+          <div className="header-row">
+            <div>
+              <h2>Preview: {preview.name}</h2>
+              <p className="muted">{preview.mimeType}</p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={closePreview}
+            >
+              Close
+            </button>
+          </div>
+
+          {preview.mimeType === 'text/plain' && (
+            <pre className="preview-text">{preview.text}</pre>
+          )}
+          {(preview.mimeType === 'image/png' || preview.mimeType === 'image/jpeg') && (
+            <img src={preview.url} alt={preview.name} className="preview-image" />
+          )}
+          {preview.mimeType === 'application/pdf' && (
+            <iframe
+              src={preview.url}
+              title={preview.name}
+              className="preview-frame"
+              sandbox=""
+            />
+          )}
+        </section>
+      )}
+
       <section className="card section-card">
         <h2>Owned by me</h2>
         {loadingDocs ? (
@@ -147,13 +266,31 @@ export default function HomePage() {
         ) : (
           <ul className="doc-list">
             {ownedDocs.map((doc) => (
-              <li key={doc.id} className="doc-item">
+              <li key={doc.id} className="doc-item doc-row">
                 <div>
                   <strong>{doc.originalName}</strong>
                   <div className="doc-meta">
                     {doc.mimeType} · {formatBytes(doc.size)} ·{' '}
                     {new Date(doc.createdAt).toLocaleString()}
                   </div>
+                </div>
+                <div className="doc-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => handleView(doc)}
+                    disabled={busyDocId === doc.id}
+                  >
+                    View
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => handleDownload(doc)}
+                    disabled={busyDocId === doc.id}
+                  >
+                    Download
+                  </button>
                 </div>
               </li>
             ))}
@@ -170,13 +307,33 @@ export default function HomePage() {
         ) : (
           <ul className="doc-list">
             {sharedDocs.map((doc) => (
-              <li key={doc.id} className="doc-item">
+              <li key={doc.id} className="doc-item doc-row">
                 <div>
                   <strong>{doc.originalName}</strong>
                   <div className="doc-meta">
                     Owner: {doc.owner?.name || doc.owner?.email} · Permission:{' '}
                     {doc.permission} · {doc.mimeType} · {formatBytes(doc.size)}
                   </div>
+                </div>
+                <div className="doc-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => handleView(doc)}
+                    disabled={busyDocId === doc.id}
+                  >
+                    View
+                  </button>
+                  {doc.permission === 'download' && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => handleDownload(doc)}
+                      disabled={busyDocId === doc.id}
+                    >
+                      Download
+                    </button>
+                  )}
                 </div>
               </li>
             ))}

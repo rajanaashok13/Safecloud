@@ -36,6 +36,25 @@ export function uploadBufferToGridFS({ buffer, filename, contentType, metadata =
 }
 
 /**
+ * Finds a GridFS file record by ObjectId.
+ * @param {mongoose.Types.ObjectId} fileId
+ */
+export async function findGridFSFile(fileId) {
+  const bucket = getBucket();
+  const files = await bucket.find({ _id: fileId }).limit(1).toArray();
+  return files[0] ?? null;
+}
+
+/**
+ * Opens a GridFS download stream by ObjectId.
+ * @param {mongoose.Types.ObjectId} fileId
+ */
+export function openGridFSDownloadStream(fileId) {
+  const bucket = getBucket();
+  return bucket.openDownloadStream(fileId);
+}
+
+/**
  * Deletes a stored file from GridFS by ObjectId.
  * @param {mongoose.Types.ObjectId} fileId
  */

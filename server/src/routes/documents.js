@@ -1,14 +1,18 @@
+import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
 import mongoose from 'mongoose';
-import Document, {
-  sanitizeOwnedDocument,
-  sanitizeSharedDocument,
-} from '../models/Document.js';
+import Document, { sanitizeOwnedDocument } from '../models/Document.js';
 import requireAuth from '../middleware/requireAuth.js';
 import { recordAudit as defaultRecordAudit } from '../services/auditService.js';
 import {
+  authorizeDocumentAccess,
+  listAccessibleDocuments,
+} from '../services/accessService.js';
+import {
   deleteGridFSFile,
+  findGridFSFile as defaultFindGridFSFile,
+  openGridFSDownloadStream as defaultOpenGridFSDownloadStream,
   uploadBufferToGridFS,
 } from '../services/gridfsService.js';
 import {
@@ -81,31 +85,67 @@ async function cleanupOrphanGridFSFile(gridFsFileId) {
   }
 }
 
-export function createDocumentsRouter({ recordAudit = defaultRecordAudit } = {}) {
+function sendUniformNotFound(res) {
+  return res.status(404).json({ error: 'Document not found.' });
+}
+
+function rejectHeadMethod(_req, res) {
+  return res
+    .status(405)
+    .set('Allow', 'GET')
+    .json({ error: 'HEAD method is not supported.' });
+}
+
+export function sanitizeHeaderFilename(rawName) {
+  const base = path
+    .basename(String(rawName || 'document'))
+    .replace(/[\x00-\x1f\x7f"\\/;]/g, '_')
+    .trim();
+  return base || 'document';
+}
+
+function encodeRfc5987(value) {
+  return encodeURIComponent(value).replace(
+    /['()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+}
+
+function buildContentDisposition(dispositionType, rawName) {
+  const safeName = sanitizeHeaderFilename(rawName);
+  const asciiFallback = safeName.replace(/[^\x20-\x7e]/g, '_') || 'document';
+  const utf8Encoded = encodeRfc5987(safeName);
+  return `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`;
+}
+
+function applyFileResponseHeaders(res, { doc, gridFsFile, action }) {
+  const dispositionType = action === 'view' ? 'inline' : 'attachment';
+  const length = gridFsFile.length ?? doc.size;
+
+  res.status(200);
+  res.set({
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Accept-Ranges': 'none',
+    'Content-Type': doc.mimeType,
+    'Content-Length': String(length),
+    'Content-Disposition': buildContentDisposition(dispositionType, doc.originalName),
+  });
+}
+
+export function createDocumentsRouter({
+  recordAudit = defaultRecordAudit,
+  findGridFSFile = defaultFindGridFSFile,
+  openGridFSDownloadStream = defaultOpenGridFSDownloadStream,
+} = {}) {
   const router = Router();
 
   router.get('/', requireAuth, async (req, res, next) => {
     try {
-      const userId = req.user._id;
-
-      const [ownedDocs, sharedDocs] = await Promise.all([
-        Document.find({ ownerId: userId, deletedAt: null })
-          .sort({ createdAt: -1 })
-          .lean(),
-        Document.find({
-          'shares.userId': userId,
-          ownerId: { $ne: userId },
-          deletedAt: null,
-        })
-          .populate('ownerId', 'name email')
-          .sort({ createdAt: -1 })
-          .lean(),
-      ]);
-
-      return res.status(200).json({
-        owned: ownedDocs.map(sanitizeOwnedDocument),
-        shared: sharedDocs.map((doc) => sanitizeSharedDocument(doc, userId)),
-      });
+      const lists = await listAccessibleDocuments(req.user._id);
+      return res.status(200).json(lists);
     } catch (error) {
       return next(error);
     }
@@ -190,6 +230,103 @@ export function createDocumentsRouter({ recordAudit = defaultRecordAudit } = {})
       return next(error);
     }
   });
+
+  function createDocumentStreamHandler(action) {
+    return async (req, res, next) => {
+      try {
+        const access = await authorizeDocumentAccess({
+          documentId: req.params.id,
+          userId: req.user._id,
+          requiredPermission: action,
+        });
+
+        if (!access.allowed) {
+          if (access.status === 403) {
+            return res.status(403).json({ error: access.error });
+          }
+          return sendUniformNotFound(res);
+        }
+
+        const doc = access.document;
+        const gridFsFile = await findGridFSFile(doc.gridFsFileId);
+        if (!gridFsFile) {
+          return sendUniformNotFound(res);
+        }
+
+        await recordAudit({
+          actorId: req.user._id,
+          action,
+          targetType: 'document',
+          documentId: doc._id,
+          metadata: {
+            originalName: doc.originalName,
+            mimeType: doc.mimeType,
+            size: doc.size,
+          },
+        });
+
+        const stream = openGridFSDownloadStream(doc.gridFsFileId);
+        let headersApplied = false;
+
+        const handleClientClose = () => {
+          if (!stream.destroyed) {
+            stream.destroy();
+          }
+        };
+        res.on('close', handleClientClose);
+
+        stream.on('data', (chunk) => {
+          if (!headersApplied) {
+            headersApplied = true;
+            applyFileResponseHeaders(res, { doc, gridFsFile, action });
+          }
+          if (!res.write(chunk)) {
+            stream.pause();
+            res.once('drain', () => {
+              if (!stream.destroyed) {
+                stream.resume();
+              }
+            });
+          }
+        });
+
+        stream.on('end', () => {
+          res.off('close', handleClientClose);
+          if (!headersApplied) {
+            headersApplied = true;
+            applyFileResponseHeaders(res, { doc, gridFsFile, action });
+          }
+          if (!res.writableEnded) {
+            res.end();
+          }
+        });
+
+        stream.on('error', (streamError) => {
+          res.off('close', handleClientClose);
+          console.error(
+            `GridFS stream error during ${action} after audit entry:`,
+            streamError
+          );
+          if (!res.headersSent) {
+            return res.status(500).json({ error: 'Failed to read document stream.' });
+          }
+          if (!res.destroyed) {
+            res.destroy(streamError);
+          }
+          return undefined;
+        });
+
+        return undefined;
+      } catch (error) {
+        return next(error);
+      }
+    };
+  }
+
+  router.head('/:id/view', requireAuth, rejectHeadMethod);
+  router.head('/:id/download', requireAuth, rejectHeadMethod);
+  router.get('/:id/view', requireAuth, createDocumentStreamHandler('view'));
+  router.get('/:id/download', requireAuth, createDocumentStreamHandler('download'));
 
   return router;
 }

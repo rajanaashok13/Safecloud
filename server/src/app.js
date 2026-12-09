@@ -98,6 +98,8 @@ export function createApp(options = {}) {
     '/api/documents',
     createDocumentsRouter({
       recordAudit: options.recordAudit,
+      findGridFSFile: options.findGridFSFile,
+      openGridFSDownloadStream: options.openGridFSDownloadStream,
     })
   );
 
