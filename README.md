@@ -2,7 +2,7 @@
 
 A secure document-sharing app. People upload confidential files, share them with specific users as **view** or **download**, and revoke access at any time. Every check happens on the server, and every security-relevant action is written to a tamper-evident audit log.
 
-**Live app:** _add the link after deployment_
+**Live app:** https://safecloud-dcso.onrender.com
 **Threat model:** [THREATS.md](THREATS.md) | **AI log:** [PROMPTS.md](PROMPTS.md)
 
 ## Features
