@@ -37,3 +37,9 @@ A log of where the AI helped, where it was wrong, and what I did about it.
 **What was wrong:** Atlas showed the cluster was only paused for inactivity.
 **What I did instead:** Resumed it from the Atlas dashboard.
 **Commit:** none (no code change)
+## 9 Dec 2026 - Shipped MongoDB driver had critical advisories
+**Asked:** Authentication, upload, sharing and the audit log, built by the agent.
+**Tool produced:** A working app using a mongoose version whose MongoDB driver had two critical advisories.
+**What was wrong:** `npm audit --omit=dev` reported them, and the only suggested fix was a major-version upgrade that could break things.
+**What I did instead:** Tried the upgrade on a separate branch. The first test run failed only because NODE_ENV=production made npm skip the test tools. After reinstalling with dev dependencies, all 51 tests passed and the audit showed 0 vulnerabilities, so I merged it.
+**Commit:** https://github.com/rajanaashok13/Safecloud/commit/1184116
