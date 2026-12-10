@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import session from 'express-session';
 import MongoStore from 'connect-mongo';
@@ -7,6 +10,32 @@ import { csrfProtection } from './middleware/csrf.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createDocumentsRouter } from './routes/documents.js';
 import { createAuditRouter } from './routes/audit.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DEFAULT_CLIENT_DIST_PATH = path.resolve(__dirname, '../../client/dist');
+
+export const APP_SECURITY_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' blob:",
+  "frame-src 'self' blob:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+function applyAppSecurityHeaders(res) {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': APP_SECURITY_CSP,
+  });
+}
 
 export const SESSION_COOKIE_NAME = 'trustvault.sid';
 
@@ -118,6 +147,50 @@ export function createApp(options = {}) {
       verifyAuditChain: options.verifyAuditChain,
     })
   );
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
+  if (isProduction) {
+    const clientDistPath = options.clientDistPath ?? DEFAULT_CLIENT_DIST_PATH;
+    const indexHtmlPath = path.join(clientDistPath, 'index.html');
+
+    app.use((req, res, next) => {
+      if (req.path === '/api' || req.path.startsWith('/api/')) {
+        return next();
+      }
+      applyAppSecurityHeaders(res);
+      return next();
+    });
+
+    app.use(
+      express.static(clientDistPath, {
+        index: false,
+        setHeaders(res, filePath) {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (normalized.endsWith('/index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (normalized.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
+
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' || req.path === '/api' || req.path.startsWith('/api/')) {
+        return next();
+      }
+      if (!fs.existsSync(indexHtmlPath)) {
+        return res.status(404).json({ error: 'Client build not found.' });
+      }
+      res.setHeader('Cache-Control', 'no-cache');
+      return res.sendFile(indexHtmlPath);
+    });
+  }
 
   app.use(errorHandler);
 
